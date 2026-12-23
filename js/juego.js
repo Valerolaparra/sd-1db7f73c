@@ -952,7 +952,7 @@ function pasoEscenario() {
     Escenario.elige(J.escenario);
     if (J.tipo === 'batalla') { vaA('batalla'); SONIDO.ok(); } else { vaA('vs'); SONIDO.voz(); }
   } else if (m.patP || pulsadas.has('Backspace') || pulsadas.has('Escape')) {
-    if (J.tipo === 'batalla') vaA(J.modo === 1 ? 'equipo' : 'titulo');
+    if (J.tipo === 'batalla') vaA('equipo');
     else { vaA('select'); J.sel[1].ok = false; if (J.modo === 1) J.selPaso = 1; }
   }
 }

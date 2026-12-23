@@ -7,11 +7,19 @@
 //   · Si gana el pequeño, el mayor queda eliminado y sale el siguiente mayor.
 //   · Si gana el mayor, sigue con la vida que le quede (y recupera un poco).
 //   · La batalla acaba cuando no quedan mayores.
+//  Dos dificultades (se eligen en la pantalla de equipo y se recuerdan):
+//   · FÁCIL: lo de arriba, los pequeños nunca quedan eliminados.
+//   · NORMAL: el pequeño que pierde también queda eliminado, y el que gana sigue con
+//     la vida que le quede (y recupera un poco). Si se acaban los pequeños, ganan los mayores.
 //  En 1 jugador se elige equipo y el ordenador lleva al otro.
 //  En 2 jugadores, el jugador 1 lleva a los pequeños y el 2 a los mayores.
 // =====================================================================
 
 const RECUPERA = 25;   // vida que recupera el ganador antes del siguiente combate
+const DIFICULTADES = ['FÁCIL', 'NORMAL'];
+const DIF_TXT = ['LOS PEQUEÑOS NO QUEDAN ELIMINADOS: SE TURNAN Y VUELVEN A LA FILA',
+                 'EL QUE PIERDE QUEDA ELIMINADO, SEA PEQUEÑO O MAYOR'];
+let dificultadBatalla = (() => { try { return +(localStorage.getItem('sd_dificultad') ?? 1) ? 1 : 0; } catch (e) { return 1; } })();
 
 const Batalla = {
   inicia(modo) {
@@ -20,9 +28,10 @@ const Batalla = {
     J.bat = {
       peq: baraja(PERSONAJES.filter(p => p.pequeno).map(p => p.id)),
       may: baraja(PERSONAJES.filter(p => !p.pequeno).map(p => p.id)),
-      elim: [], vida: {}, combate: 0, ladoPeq: 0, equipoSel: 0, ultimo: null,
+      elim: [], elimPeq: [], vida: {}, combate: 0, ladoPeq: 0, equipoSel: 0, ultimo: null, ganan: 'peq',
+      dificil: dificultadBatalla === 1,
     };
-    vaA(modo === 1 ? 'equipo' : 'escenario');
+    vaA('equipo');
   },
 
   // Pone frente a frente al primero de cada fila y empieza el combate
@@ -39,16 +48,22 @@ const Batalla = {
     const b = J.bat, peq = b.peq[0], may = b.may[0];
     const ganaPeq = ganador === b.ladoPeq;
     const vidaGanador = Math.max(1, J.luch[ganaPeq ? b.ladoPeq : 1 - b.ladoPeq].vida);
-    b.peq.push(b.peq.shift());            // el pequeño que ha peleado pasa al final de la fila, gane o pierda
-    delete b.vida[peq];
     if (ganaPeq) {
+      b.peq.push(b.peq.shift());          // el pequeño que ha peleado pasa al final de la fila
+      if (b.dificil) b.vida[peq] = Math.min(100, vidaGanador + RECUPERA); else delete b.vida[peq];
       b.elim.push(b.may.shift());
       b.ultimo = { gana: peq, pierde: may, txt: `¡GANA ${nombreDe(peq)}! ¡FUERA, ${nombreDe(may)}!` };
     } else {
       b.vida[may] = Math.min(100, vidaGanador + RECUPERA);
-      b.ultimo = { gana: may, pierde: peq, txt: `GANA ${nombreDe(may)} · ${nombreDe(peq)} VUELVE A LA FILA` };
+      if (b.dificil) {                    // en NORMAL el pequeño que pierde queda eliminado
+        b.elimPeq.push(b.peq.shift());
+        b.ultimo = { gana: may, pierde: peq, txt: `¡GANA ${nombreDe(may)}! ¡FUERA, ${nombreDe(peq)}!` };
+      } else {
+        b.peq.push(b.peq.shift()); delete b.vida[peq];
+        b.ultimo = { gana: may, pierde: peq, txt: `GANA ${nombreDe(may)} · ${nombreDe(peq)} VUELVE A LA FILA` };
+      }
     }
-    if (!b.may.length) { vaA('finBatalla'); Musica.toca('victoria'); }
+    if (!b.may.length || !b.peq.length) { b.ganan = b.may.length ? 'may' : 'peq'; vaA('finBatalla'); Musica.toca('victoria'); }
     else vaA('batalla');
   },
 
@@ -61,9 +76,13 @@ function nombreDe(id) { return PERSONAJES.find(p => p.id === id).nombre; }
 // --- Pasos de las pantallas propias de la batalla ----------------------
 function pasoEquipo() {
   const m = mezcla(leeMando(MANDOS[0]), leeMando(MANDOS[1])), b = J.bat;
-  if (m.izqP || m.derP) { b.equipoSel = 1 - b.equipoSel; SONIDO.menu(); }
+  if (J.modo === 1 && (m.izqP || m.derP)) { b.equipoSel = 1 - b.equipoSel; SONIDO.menu(); }   // en 2 jugadores los equipos son fijos
+  if (m.arrP || m.abaP) {
+    dificultadBatalla = 1 - dificultadBatalla; b.dificil = dificultadBatalla === 1; SONIDO.menu();
+    try { localStorage.setItem('sd_dificultad', dificultadBatalla); } catch (e) {}
+  }
   if (J.faseT > 8 && (m.punP || pulsadas.has('Enter') || pulsadas.has('Space'))) {
-    b.ladoPeq = b.equipoSel === 0 ? 0 : 1;   // el jugador siempre es el lado 0
+    b.ladoPeq = J.modo === 1 && b.equipoSel === 1 ? 1 : 0;   // el jugador 1 siempre es el lado 0
     vaA('escenario'); SONIDO.ok();
   } else if (m.patP || pulsadas.has('Escape') || pulsadas.has('Backspace')) vaA('titulo');
 }
@@ -79,28 +98,31 @@ function pasoFinBatalla() {
 function dibujaEquipo(g) {
   fondoRayas(g, '#141432', '#1c1c44');
   escribe(g, 'MODO BATALLA', ANCHO / 2, 10, { esc: 3, col: DEGRADADO.fuego, alinea: 'centro', sombra: true });
-  escribe(g, '¿CON QUÉ EQUIPO JUEGAS?', ANCHO / 2, 46, { esc: 1, col: '#ffffff', alinea: 'centro' });
-  const b = J.bat;
+  const b = J.bat, dos = J.modo === 2;
+  escribe(g, dos ? 'J1 LLEVA A LOS PEQUEÑOS · J2 A LOS MAYORES' : '¿CON QUÉ EQUIPO JUEGAS?', ANCHO / 2, 40, { esc: 1, col: '#ffffff', alinea: 'centro' });
   [['PEQUEÑOS', PERSONAJES.filter(p => p.pequeno), '#4cc9f0'], ['MAYORES', PERSONAJES.filter(p => !p.pequeno), '#f72585']].forEach(([nom, lista, col], k) => {
-    const x0 = k === 0 ? 20 : 250, w = 210, y0 = 66, sel = b.equipoSel === k;
-    rect(g, x0 - 3, y0 - 3, w + 6, 150 + 6, sel && J.frames % 16 < 12 ? col : '#2a2a4a');
-    rect(g, x0, y0, w, 150, '#101028');
-    escribe(g, nom, x0 + w / 2, y0 + 8, { esc: 2, col: sel ? DEGRADADO.oro : '#7a7a9a', alinea: 'centro', sombra: sel });
+    const x0 = k === 0 ? 20 : 250, w = 210, y0 = 56, sel = dos || b.equipoSel === k;
+    rect(g, x0 - 3, y0 - 3, w + 6, 146 + 6, sel && (dos || J.frames % 16 < 12) ? col : '#2a2a4a');
+    rect(g, x0, y0, w, 146, '#101028');
+    escribe(g, dos ? `${nom} (J${k + 1})` : nom, x0 + w / 2, y0 + 8, { esc: 2, col: sel ? DEGRADADO.oro : '#7a7a9a', alinea: 'centro', sombra: sel });
     lista.forEach((p, i) => {
       const c = caraCanvas(p.id, 'juego'), x = x0 + 8 + (i % 4) * 50, y = y0 + 34 + Math.floor(i / 4) * 54;
       g.drawImage(c, x + Math.floor((44 - c.width) / 2), y + 44 - c.height);
       escribe(g, p.nombre.length > 8 ? p.nombre.slice(0, 7) + '.' : p.nombre, x + 22, y + 46, { col: '#c8c8e8', alinea: 'centro' });
     });
   });
-  escribe(g, 'LOS PEQUEÑOS SE TURNAN EN CADA COMBATE · LOS MAYORES QUE PIERDEN, FUERA', ANCHO / 2, 232, { col: '#ffe066', alinea: 'centro' });
-  escribe(g, '← → ELEGIR · F O ENTER ACEPTAR · G VOLVER', ANCHO / 2, 252, { col: '#a0a0c8', alinea: 'centro' });
+  const d = dificultadBatalla, cd = d ? '#ff7a5a' : '#9be564';
+  escribe(g, 'DIFICULTAD:', ANCHO / 2 - 8, 212, { esc: 1, col: '#ffffff', alinea: 'der' });
+  escribe(g, `↑ ${DIFICULTADES[d]} ↓`, ANCHO / 2 + 2, 208, { esc: 2, col: cd, sombra: true });
+  escribe(g, DIF_TXT[d], ANCHO / 2, 232, { col: '#ffe066', alinea: 'centro' });
+  escribe(g, (dos ? '' : '← → EQUIPO · ') + '↑ ↓ DIFICULTAD · F O ENTER ACEPTAR · G VOLVER', ANCHO / 2, 252, { col: '#a0a0c8', alinea: 'centro' });
 }
 
 // Las dos filas: pequeños a un lado (el primero es el que sale) y mayores al otro (los eliminados tachados)
 function dibujaBatalla(g) {
   fondoRayas(g, '#141432', '#1c1c44');
   const b = J.bat;
-  escribe(g, `BATALLA · COMBATE ${b.combate + 1}`, ANCHO / 2, 8, { esc: 2, col: DEGRADADO.oro, alinea: 'centro', sombra: true });
+  escribe(g, `BATALLA ${DIFICULTADES[b.dificil ? 1 : 0]} · COMBATE ${b.combate + 1}`, ANCHO / 2, 8, { esc: 2, col: DEGRADADO.oro, alinea: 'centro', sombra: true });
   if (b.ultimo) escribe(g, b.ultimo.txt, ANCHO / 2, 30, { col: PERSONAJES.find(p => p.id === b.ultimo.gana).pequeno ? '#4cc9f0' : '#f72585', alinea: 'centro' });
   const fila = (ids, x0, titulo, col, tachados = []) => {
     escribe(g, titulo, x0 + 40, 46, { esc: 2, col, alinea: 'centro', sombra: true });
@@ -113,7 +135,7 @@ function dibujaBatalla(g) {
       if (fuera) { g.strokeStyle = '#ff3a3a'; g.lineWidth = 2; g.beginPath(); g.moveTo(x0, y + 2); g.lineTo(x0 + 80, y + 17); g.moveTo(x0 + 80, y + 2); g.lineTo(x0, y + 17); g.stroke(); }
     });
   };
-  fila(b.peq, 14, 'PEQUEÑOS', '#4cc9f0');
+  fila(b.peq, 14, 'PEQUEÑOS', '#4cc9f0', b.elimPeq);
   fila(b.may, ANCHO - 96, 'MAYORES', '#f72585', b.elim);
   // el próximo combate, en grande en el centro
   const rp = retrato(PERSONAJES.find(p => p.id === b.peq[0]), 'retrato'), rm = retrato(PERSONAJES.find(p => p.id === b.may[0]), 'retrato');
@@ -126,22 +148,23 @@ function dibujaBatalla(g) {
   const vp = Batalla.vidaInicial(b.peq[0]), vm = Batalla.vidaInicial(b.may[0]);
   if (vp < 100) escribe(g, `VIDA ${Math.round(vp)}`, 150, 204, { col: '#ffe066', alinea: 'centro' });
   if (vm < 100) escribe(g, `VIDA ${Math.round(vm)}`, ANCHO - 150, 204, { col: '#ffe066', alinea: 'centro' });
-  escribe(g, `MAYORES ELIMINADOS: ${b.elim.length} DE ${b.elim.length + b.may.length}`, ANCHO / 2, 226, { col: '#ffffff', alinea: 'centro' });
+  escribe(g, `MAYORES ELIMINADOS: ${b.elim.length} DE ${b.elim.length + b.may.length}`, ANCHO / 2, 220, { col: '#ffffff', alinea: 'centro' });
+  if (b.dificil) escribe(g, `PEQUEÑOS ELIMINADOS: ${b.elimPeq.length} DE ${b.elimPeq.length + b.peq.length}`, ANCHO / 2, 232, { col: '#ffffff', alinea: 'centro' });
   if (J.frames % 60 < 40) escribe(g, PULSA() + ' PARA LUCHAR', ANCHO / 2, 250, { col: '#9be564', alinea: 'centro' });
 }
 
 function dibujaFinBatalla(g) {
-  fondoRayas(g, '#14321a', '#1c441e');
-  const b = J.bat;
-  escribe(g, '¡LOS PEQUEÑOS', ANCHO / 2, 16, { esc: 4, col: DEGRADADO.oro, alinea: 'centro', sombra: true });
+  const b = J.bat, mayores = b.ganan === 'may';
+  fondoRayas(g, mayores ? '#321414' : '#14321a', mayores ? '#441c1c' : '#1c441e');
+  escribe(g, mayores ? '¡LOS MAYORES' : '¡LOS PEQUEÑOS', ANCHO / 2, 16, { esc: 4, col: DEGRADADO.oro, alinea: 'centro', sombra: true });
   escribe(g, 'GANAN LA BATALLA!', ANCHO / 2, 50, { esc: 3, col: DEGRADADO.fuego, alinea: 'centro', sombra: true });
-  const peq = PERSONAJES.filter(p => p.pequeno);
-  peq.forEach((p, i) => {
-    const c = caraCanvas(p.id, 'ficha'), x = Math.round(ANCHO / 2 + (i - (peq.length - 1) / 2) * 54 - c.width / 2);
+  const lista = PERSONAJES.filter(p => mayores ? !p.pequeno : p.pequeno), paso = Math.min(54, (ANCHO - 40) / lista.length);
+  lista.forEach((p, i) => {
+    const c = caraCanvas(p.id, 'ficha'), x = Math.round(ANCHO / 2 + (i - (lista.length - 1) / 2) * paso - c.width / 2);
     const y = 140 - c.height - Math.abs(Math.round(Math.sin(J.frames * 0.12 + i) * 10));
     g.drawImage(c, x, y);
   });
   escribe(g, `EN ${b.combate} COMBATES`, ANCHO / 2, 168, { esc: 2, col: '#ffffff', alinea: 'centro', sombra: true });
-  escribe(g, 'LOS MAYORES, A FREGAR LOS PLATOS', ANCHO / 2, 196, { col: '#ffe066', alinea: 'centro' });
+  escribe(g, mayores ? 'LOS PEQUEÑOS, A RECOGER LA HABITACIÓN' : 'LOS MAYORES, A FREGAR LOS PLATOS', ANCHO / 2, 196, { col: '#ffe066', alinea: 'centro' });
   if (J.faseT > 60 && J.frames % 60 < 40) escribe(g, PULSA(), ANCHO / 2, 240, { col: '#9be564', alinea: 'centro' });
 }
