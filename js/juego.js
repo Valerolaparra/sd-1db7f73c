@@ -221,11 +221,13 @@ class Luchador {
         break;
       }
       case 'backflip': { // Víctor: se agacha, salta hacia atrás dando un mortal enorme y cae encima del rival
-        if (this.t === 1) { this.desde = this.x; this.hasta = rival.x; this.pisoton = false; }
+        if (this.t === 1) { this.desde = this.x; this.hasta = rival.x; this.pisoton = false; this.arco = []; }
+        if (this.t >= 50) { this.y = SUELO; if (this.arco.length) this.arco.shift(); if (this.t >= 74) this.cambia('quieto'); break; }
         if (this.t < 10) { this.y = SUELO; break; }
         const p = Math.min(1, (this.t - 10) / 40);
         this.x = this.desde + (this.hasta - this.desde) * p;
         this.y = SUELO - Math.sin(p * Math.PI) * 105;
+        this.arco.push([this.x, this.y - 40 * this.s]); if (this.arco.length > 16) this.arco.shift();
         if (this.t % 3 === 0) J.part.push({ x: this.x, y: this.y - 50 * this.s, vx: 0, vy: 0, vida: 14, col: pick(['#ffffff', '#c8c8c4', '#ffa0d0']), tam: 3 });
         if (p >= 1 && !this.pisoton) {
           this.pisoton = true; this.y = SUELO; polvo(this.x, SUELO); polvo(this.x + 30, SUELO); polvo(this.x - 30, SUELO);
@@ -237,21 +239,26 @@ class Luchador {
             texto('¡MORTAL!', rival.x, rival.y - rival.alto - 30, '#ffffff', 5);
           }
         }
-        if (this.t >= 64) { this.y = SUELO; this.cambia('quieto'); }
         break;
       }
       case 'flickflack': { // Teresa: rondada y tres flick flacks seguidos cruzando hacia el rival
         const t = this.t, rondada = t < 16, n = rondada ? -1 : Math.floor((t - 16) / 18), fase = rondada ? t : (t - 16) % 18;
+        if (t >= 16 + 18 * 3) {   // pose de bailarina saludando, con estrellitas
+          this.y = SUELO;
+          if (t % 5 === 0) J.part.push({ x: this.x + (Math.random() - 0.5) * 50, y: SUELO - 90 * this.s - Math.random() * 30, vx: 0, vy: -0.6, vida: 22, col: pick(['#ffe03a', '#ffa8d4', '#ffffff']), tam: 3 });
+          if (t >= 16 + 18 * 3 + 22) this.cambia('quieto');
+          break;
+        }
         this.x += this.mira * 5.6;
         this.y = SUELO - Math.sin(fase / (rondada ? 16 : 18) * Math.PI) * (rondada ? 34 : 48);
-        if (t % 4 === 0) J.part.push({ x: this.x, y: this.y - 40 * this.s, vx: (Math.random() - 0.5) * 2, vy: -1, vida: 20, col: pick(['#ffa8d4', '#ffe03a', '#ffffff', '#ff5aa8']), tam: 3 });
+        if (t % 2 === 0) J.part.push({ x: this.x - this.mira * 10, y: this.y - (20 + Math.random() * 50) * this.s, vx: -this.mira * 0.6, vy: -0.4, vida: 28, col: pick(['#ffa8d4', '#ffe03a', '#ffffff', '#ff5aa8']), tam: 4, estrella: true });
+        if (!rondada && fase === 9) polvo(this.x, SUELO);   // apoya las manos en el suelo
         if (!rondada && fase === 9 && Math.abs(rival.x - this.x) < 85) {
           const ultimo = n === 2;
           golpear(this, rival, ultimo ? 12 : 7, ultimo ? 40 : 22, ultimo ? 9 : 0.5, { origen: this.x, area: true, energia: 0, x: rival.x, y: rival.y - 50, lanza: ultimo });
           onda(rival.x, rival.y - 50, ultimo ? 160 : 90, '#ff5aa8', 4, 5); J.temblor = ultimo ? 20 : 10;
           texto(['¡FLICK!', '¡FLACK!', '¡ASESINA!'][n], rival.x, rival.y - rival.alto - 16, '#ffa8d4', ultimo ? 4 : 3);
         }
-        if (t >= 16 + 18 * 3) { this.y = SUELO; this.cambia('quieto'); }
         break;
       }
       case 'laterales': { // Marco: volteretas laterales (ruedas) cruzando hacia el rival
@@ -423,8 +430,8 @@ class Luchador {
       case 'acro': return ['cumbre', 0];
       case 'f1': return ['gana', Math.floor(this.t / 10) % 2];
       case 'laterales': return ['subida', 0];
-      case 'backflip': return [this.t < 10 || this.t >= 50 ? 'aterriza' : 'cumbre', 0];
-      case 'flickflack': return [this.t < 16 ? 'subida' : 'cumbre', 0];
+      case 'backflip': return this.t < 10 || (this.t >= 50 && this.t < 56) ? ['aterriza', 0] : this.t >= 56 ? ['gana', 0] : ['agacha', 0];
+      case 'flickflack': return this.t >= 16 + 18 * 3 ? ['gana', 1] : this.t < 16 ? ['subida', 0] : ['patada', 2];
       default:
         if (this.aterriza > 0) return ['aterriza', 0];
         return ['quieto', Math.floor(this.tAnim / (p.nervioso ? 4 : 7)) % 6];
@@ -986,14 +993,16 @@ function dibujaLuchador(g, f, cam, alfa = 1) {
   }
   // mortal de Víctor: hacia atrás, encogido, vuelta y media en el aire
   if (f.estado === 'backflip' && f.t >= 10 && f.t < 50) {
-    const a = -(f.t - 10) / 40 * Math.PI * 3, cy = Math.round(56 * f.s);
+    const a = -(f.t - 10) / 40 * Math.PI * 3, cy = Math.round(34 * f.s);
     g.translate(x, y - cy); g.rotate(a * f.mira); if (f.mira < 0) g.scale(-1, 1);
-    g.drawImage(sprite(f.p, 'cumbre', 0, blanco), -SPR_OX, cy - SPR_OY); g.restore(); return;
+    g.scale(0.82, 0.82);   // hecho una bolita
+    g.drawImage(sprite(f.p, 'agacha', 0, blanco), -SPR_OX, cy / 0.82 - SPR_OY); g.restore(); return;
   }
   // Teresa: la rondada gira hacia delante y los flick flacks hacia atrás
   if (f.estado === 'flickflack') {
     const rondada = f.t < 16, a = rondada ? f.t / 16 * Math.PI * 2 : -((f.t - 16) % 18) / 18 * Math.PI * 2, cy = Math.round(56 * f.s);
     g.translate(x, y - cy); g.rotate(a * f.mira); if (f.mira < 0) g.scale(-1, 1);
+    if (!rondada) g.scale(1.05, 1.05);   // estirada, con las piernas abiertas
     g.drawImage(spr, -SPR_OX, cy - SPR_OY); g.restore(); return;
   }
   // volteretas laterales de Marco: el cuerpo da la vuelta entera (de canto, apoyando manos)
@@ -1147,7 +1156,14 @@ function dibujaMundo(g) {
     if (c.grande) { g.save(); g.translate(Math.round(c.x - cam), Math.round(c.y)); g.scale(2, 2); dibujaChispa(g, 0, 0, c.t / 1.6, c.tipo); g.restore(); }
     else dibujaChispa(g, c.x - cam, c.y, c.t, c.tipo);
   }
-  for (const p of J.part) rect(g, p.x - cam, p.y, p.tam, p.tam, p.col);
+  for (const p of J.part) {
+    if (p.estrella) { const x = Math.round(p.x - cam), y = Math.round(p.y); rect(g, x - 1, y - 3, 2, 6, p.col); rect(g, x - 3, y - 1, 6, 2, p.col); rect(g, x, y, 1, 1, '#ffffff'); }   // estrellita de Teresa
+    else rect(g, p.x - cam, p.y, p.tam, p.tam, p.col);
+  }
+  // estela blanca en arco del mortal de Víctor
+  for (const l of J.luch) if (l.estado === 'backflip' && l.arco) l.arco.forEach(([ax, ay], i) => {
+    g.save(); g.globalAlpha = 0.12 + i * 0.04; disco(g, Math.round(ax - cam), Math.round(ay), 6 + i * 0.6, i % 2 ? '#ffffff' : '#ffd0e8'); g.restore();
+  });
   for (const t of J.textos) {
     if (t.vida < 12 && t.vida % 2) continue;
     escribe(g, t.txt, Math.round(t.x - cam), Math.round(t.y), { esc: t.esc, col: t.col, alinea: 'centro' });
