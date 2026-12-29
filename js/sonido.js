@@ -7,7 +7,7 @@
 let AC = null, ruido = null, salidaFx = null, salidaMusica = null;
 
 function iniciaAudio() {
-  if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
+  if (AC) { if (AC.state === 'suspended' && (typeof Foco === 'undefined' || Foco.activo)) AC.resume(); return; }
   try {
     AC = new (window.AudioContext || window.webkitAudioContext)();
     ruido = AC.createBuffer(1, AC.sampleRate, AC.sampleRate);
@@ -132,3 +132,35 @@ const Musica = {
   },
 };
 setInterval(() => Musica.tick(), 50);
+
+// Sin foco (otra pestaña, otra ventana o la app en segundo plano) no suena nada: ni la música sintetizada
+// ni las pistas mp3. Al volver, sigue donde estaba.
+const Foco = {
+  activo: true,
+  callados: new Set(),   // audios que sonaban al perder el foco
+  sonando: new Set(),    // audios mp3 que se han puesto a sonar
+  mira() {
+    const ya = !document.hidden && document.hasFocus();
+    if (ya && AC && AC.state === 'suspended' && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) AC.resume().catch(() => {});   // por si no volvió a la primera
+    if (ya === this.activo) return;
+    this.activo = ya;
+    if (!ya) {
+      if (AC && AC.state === 'running') AC.suspend().catch(() => {});
+      for (const a of this.sonando) if (!a.paused) { this.callados.add(a); Foco.pausa.call(a); }
+    } else {
+      if (AC && AC.state !== 'running') AC.resume().catch(() => {});
+      for (const a of this.callados) Foco.play.call(a).catch(() => {});
+      this.callados.clear();
+    }
+  },
+  play: HTMLMediaElement.prototype.play,
+  pausa: HTMLMediaElement.prototype.pause,
+};
+HTMLMediaElement.prototype.play = function () {
+  Foco.sonando.add(this);
+  if (!Foco.activo) { Foco.callados.add(this); return Promise.resolve(); }   // ya sonará al volver
+  return Foco.play.call(this);
+};
+HTMLMediaElement.prototype.pause = function () { Foco.callados.delete(this); return Foco.pausa.call(this); };
+for (const ev of ['visibilitychange', 'blur', 'focus', 'pagehide', 'pageshow']) (ev === 'visibilitychange' ? document : window).addEventListener(ev, () => Foco.mira());
+setInterval(() => Foco.mira(), 400);
